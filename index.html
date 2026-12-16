@@ -194,12 +194,13 @@
   </div>
 
   <script>
-    // --- State Management ---
+  // --- State Management ---
+    const DEFAULT_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSYXdGsy2wQN4-Rgf_fRWsHGNrNRyqAzaLozIXICbqjUradAyxgeuaaIrfptFEDheC_rFECxbDnolHp/pub?gid=1987652775&single=true&output=csv";
     let scheduleData = [];
     let activeDateStr = "2027-01-01";
     let calendarViewYear = 2027;
     let calendarViewMonth = 0; // 0 = Jan
-    let sheetCsvUrl = localStorage.getItem("bible_2027_csv_url") || "";
+    let sheetCsvUrl = localStorage.getItem("bible_2027_csv_url") || DEFAULT_CSV_URL;
 
     const MONTH_NAMES = [
       "January", "February", "March", "April", "May", "June",
