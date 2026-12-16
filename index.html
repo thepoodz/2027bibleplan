@@ -46,10 +46,18 @@
       </div>
     </div>
 
-    <!-- Sync Status Pill -->
-    <div id="sync-badge" class="flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700/70 text-slate-400">
-      <span id="sync-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
-      <span id="sync-text">Loading...</span>
+    <div class="flex items-center space-x-2">
+      <!-- Lock / Unlock Button -->
+      <button id="lock-toggle-btn" class="flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 text-slate-300 transition-colors" title="Toggle Edit Lock">
+        <i id="lock-icon" data-lucide="lock" class="w-3.5 h-3.5 text-amber-400"></i>
+        <span id="lock-label">Locked</span>
+      </button>
+
+      <!-- Sync Status Pill -->
+      <div id="sync-badge" class="flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700/70 text-slate-400">
+        <span id="sync-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+        <span id="sync-text">Loading...</span>
+      </div>
     </div>
   </header>
 
@@ -164,6 +172,31 @@
 
   </main>
 
+  <!-- Password Unlock Modal -->
+  <div id="auth-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+    <form id="auth-form" class="bg-slate-900 border border-slate-800 rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+      <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+        <h3 class="font-bold text-slate-100 flex items-center space-x-2">
+          <i data-lucide="key-round" class="w-5 h-5 text-amber-400"></i>
+          <span>Unlock Editing</span>
+        </h3>
+        <button type="button" id="close-auth-btn" class="text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="space-y-2 text-xs text-slate-300">
+        <p class="text-slate-400">Enter your password to check off readings and save changes to your sheet.</p>
+        <input type="password" id="pin-input" placeholder="Password" autocomplete="current-password" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 text-slate-100 focus:outline-none focus:border-amber-500 text-sm">
+        <p id="auth-error-msg" class="text-rose-400 text-xs hidden">Incorrect password. Please try again.</p>
+      </div>
+
+      <button type="submit" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2.5 rounded-xl text-xs transition-colors">
+        Unlock & Save
+      </button>
+    </form>
+  </div>
+
   <script>
     // --- Unregister any old PWA Service Workers & clear stale caches ---
     if ('serviceWorker' in navigator) {
@@ -187,11 +220,42 @@
     let activeDateStr = "2027-01-01";
     let calendarViewYear = 2027;
     let calendarViewMonth = 0; // 0 = Jan
+    let savedPin = localStorage.getItem("bible_2027_pin") || "";
+    let pendingAction = null;
 
     const MONTH_NAMES = [
       "January", "February", "March", "April", "May", "June",
       "July", "August", "September", "October", "November", "December"
     ];
+
+    function updateLockUI() {
+      const icon = document.getElementById("lock-icon");
+      const label = document.getElementById("lock-label");
+      if (!icon || !label) return;
+
+      if (savedPin) {
+        icon.setAttribute("data-lucide", "unlock");
+        icon.className = "w-3.5 h-3.5 text-emerald-400";
+        label.textContent = "Unlocked";
+      } else {
+        icon.setAttribute("data-lucide", "lock");
+        icon.className = "w-3.5 h-3.5 text-amber-400";
+        label.textContent = "Locked";
+      }
+      lucide.createIcons();
+    }
+
+    function requireAuth(actionCallback) {
+      if (savedPin) {
+        actionCallback();
+        return;
+      }
+      pendingAction = actionCallback;
+      document.getElementById("auth-error-msg").classList.add("hidden");
+      document.getElementById("pin-input").value = "";
+      document.getElementById("auth-modal").classList.remove("hidden");
+      setTimeout(() => document.getElementById("pin-input").focus(), 50);
+    }
 
     function setSyncStatus(state, label) {
       const dot = document.getElementById("sync-dot");
@@ -305,7 +369,6 @@
           const rawReading = row.reading ? String(row.reading) : "";
           const isReadInSheet = String(row.status || "").trim().toLowerCase() === "read";
 
-          // Handle merged cells: carry forward Day and Date when blank
           if (rawDate.trim()) {
             lastDateStr = normalizeDateToISO(rawDate);
             lastDayNum = parseInt(rawDay, 10) || (lastDayNum + 1);
@@ -352,7 +415,6 @@
       const uniqueRows = [...new Set(rowNumbers.filter(r => r && r >= 2))];
       if (uniqueRows.length === 0) return;
 
-      // Build updates: a sheet row is marked "Read" if all checkboxes linked to that row are done
       const updates = uniqueRows.map(rowNum => {
         const itemsForRow = [];
         scheduleData.forEach(day => {
@@ -369,12 +431,25 @@
 
       setSyncStatus("saving", "Saving...");
       try {
-        await fetch(APPS_SCRIPT_URL, {
+        const response = await fetch(APPS_SCRIPT_URL, {
           method: "POST",
-          mode: "no-cors",
           headers: { "Content-Type": "text/plain" },
-          body: JSON.stringify({ updates })
+          body: JSON.stringify({ pin: savedPin, updates })
         });
+        const result = await response.json();
+
+        if (!result.success) {
+          // Wrong PIN: clear saved PIN, reload true sheet state, and prompt again
+          localStorage.removeItem("bible_2027_pin");
+          savedPin = "";
+          updateLockUI();
+          setSyncStatus("error", "Wrong PIN");
+          await loadSchedule();
+          document.getElementById("auth-error-msg").classList.remove("hidden");
+          document.getElementById("auth-modal").classList.remove("hidden");
+          return;
+        }
+
         setSyncStatus("synced", "Synced");
       } catch (err) {
         console.error("Failed to sync to Google Sheet:", err);
@@ -391,7 +466,6 @@
         scheduleData = generateFallbackSchedule();
       }
 
-      // Default active date setup
       const todayISO = new Date().toISOString().split('T')[0];
       if (scheduleData.some(d => d.date === todayISO)) {
         activeDateStr = todayISO;
@@ -407,6 +481,7 @@
 
     async function initApp() {
       setupEventListeners();
+      updateLockUI();
       await loadSchedule();
       lucide.createIcons();
     }
@@ -441,7 +516,7 @@
       renderProgressStats();
       renderFocusCard();
       renderCalendar();
-      lucide.createIcons();
+      updateLockUI();
     }
 
     function renderProgressStats() {
@@ -505,11 +580,13 @@
         `;
 
         itemEl.addEventListener("click", () => {
-          item.done = !item.done;
-          if (dayData.items.every(i => i.done)) {
-            triggerConfetti();
-          }
-          saveState([item.rowNumber]);
+          requireAuth(() => {
+            item.done = !item.done;
+            if (dayData.items.every(i => i.done)) {
+              triggerConfetti();
+            }
+            saveState([item.rowNumber]);
+          });
         });
 
         listContainer.appendChild(itemEl);
@@ -641,14 +718,16 @@
       });
 
       document.getElementById("toggle-all-btn").addEventListener("click", () => {
-        const dayData = scheduleData.find(d => d.date === activeDateStr);
-        if (dayData) {
-          const allDone = dayData.items.every(i => i.done);
-          dayData.items.forEach(i => i.done = !allDone);
-          if (!allDone) triggerConfetti();
-          const rowNumbers = dayData.items.map(i => i.rowNumber);
-          saveState(rowNumbers);
-        }
+        requireAuth(() => {
+          const dayData = scheduleData.find(d => d.date === activeDateStr);
+          if (dayData) {
+            const allDone = dayData.items.every(i => i.done);
+            dayData.items.forEach(i => i.done = !allDone);
+            if (!allDone) triggerConfetti();
+            const rowNumbers = dayData.items.map(i => i.rowNumber);
+            saveState(rowNumbers);
+          }
+        });
       });
 
       document.getElementById("cal-prev-month").addEventListener("click", () => {
@@ -680,6 +759,39 @@
       document.getElementById("month-select").addEventListener("change", (e) => {
         calendarViewMonth = parseInt(e.target.value, 10);
         renderAll();
+      });
+
+      // Lock / Unlock Modal Controls
+      document.getElementById("lock-toggle-btn").addEventListener("click", () => {
+        if (savedPin) {
+          localStorage.removeItem("bible_2027_pin");
+          savedPin = "";
+          updateLockUI();
+        } else {
+          requireAuth(() => {});
+        }
+      });
+
+      document.getElementById("close-auth-btn").addEventListener("click", () => {
+        pendingAction = null;
+        document.getElementById("auth-modal").classList.add("hidden");
+      });
+
+      document.getElementById("auth-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const entered = document.getElementById("pin-input").value.trim();
+        if (!entered) return;
+
+        savedPin = entered;
+        localStorage.setItem("bible_2027_pin", savedPin);
+        document.getElementById("auth-modal").classList.add("hidden");
+        updateLockUI();
+
+        if (pendingAction) {
+          const action = pendingAction;
+          pendingAction = null;
+          action();
+        }
       });
     }
 
