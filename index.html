@@ -35,38 +35,28 @@
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans pb-10">
 
   <!-- Header -->
-  <header class="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-md">
+  <header class="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between gap-2 shadow-md">
     <div class="flex items-center space-x-3">
       <div class="bg-amber-500/10 p-2 rounded-xl border border-amber-500/20 text-amber-400">
         <i data-lucide="book-open" class="w-6 h-6"></i>
       </div>
       <div>
         <h1 class="font-bold text-lg text-slate-100 leading-tight">Bible Reading</h1>
-        <p id="plan-subtitle" class="text-xs text-slate-400">2027 Reading Plan</p>
+        <p id="plan-subtitle" class="text-xs text-slate-400">2026 Reading Plan</p>
       </div>
     </div>
 
     <div class="flex items-center space-x-2">
-      <!-- Year Switcher -->
-      <div class="inline-flex items-center bg-slate-800/90 p-0.5 rounded-full border border-slate-700/70" role="tablist" aria-label="Reading Plan Year">
-        <button type="button" class="year-btn px-2.5 py-1 text-xs font-semibold rounded-full transition-colors text-slate-400 hover:text-slate-200" data-year="2026">
-          2026
-        </button>
-        <button type="button" class="year-btn px-2.5 py-1 text-xs font-semibold rounded-full transition-colors bg-amber-500 text-slate-950" data-year="2027">
-          2027
-        </button>
-      </div>
-
       <!-- Lock / Unlock Button -->
       <button id="lock-toggle-btn" class="flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 text-slate-300 transition-colors" title="Toggle Edit Lock">
         <i id="lock-icon" data-lucide="lock" class="w-3.5 h-3.5 text-amber-400"></i>
-        <span id="lock-label" class="hidden sm:inline">Locked</span>
+        <span id="lock-label">Locked</span>
       </button>
 
       <!-- Sync Status Pill -->
       <div id="sync-badge" class="flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700/70 text-slate-400">
         <span id="sync-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
-        <span id="sync-text" class="hidden sm:inline">Loading...</span>
+        <span id="sync-text">Loading...</span>
       </div>
     </div>
   </header>
@@ -103,7 +93,7 @@
         <div>
           <span class="text-xs font-bold uppercase tracking-wider text-amber-400" id="focus-label">Today's Reading</span>
           <h2 class="text-xl font-bold text-slate-100 flex items-center space-x-2" id="focus-date-str">
-            <span>Jan 1, 2027</span>
+            <span>Jan 1, 2026</span>
           </h2>
         </div>
         <div class="flex items-center space-x-1">
@@ -138,13 +128,13 @@
       
       <!-- Calendar Controls -->
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div class="flex items-center space-x-3">
-          <h3 class="text-lg font-bold text-slate-100 flex items-center space-x-2">
-            <i data-lucide="calendar" class="w-5 h-5 text-amber-400"></i>
-            <span id="calendar-month-title">January 2027</span>
-          </h3>
-          <select id="month-select" class="bg-slate-800 text-xs font-medium text-slate-300 border border-slate-700 rounded-lg px-2 py-1.5 focus:outline-none focus:border-amber-500">
+        <div class="flex items-center space-x-2">
+          <i data-lucide="calendar" class="w-5 h-5 text-amber-400 shrink-0"></i>
+          <select id="month-select" aria-label="Select Month" class="bg-slate-800 hover:bg-slate-700/80 text-base font-bold text-slate-100 border border-slate-700 rounded-xl px-3 py-1.5 focus:outline-none focus:border-amber-500 cursor-pointer transition-colors">
             <!-- 12 Months Options -->
+          </select>
+          <select id="year-select" aria-label="Select Year" class="bg-slate-800 hover:bg-slate-700/80 text-base font-bold text-slate-100 border border-slate-700 rounded-xl px-3 py-1.5 focus:outline-none focus:border-amber-500 cursor-pointer transition-colors">
+            <!-- Supported Years Options -->
           </select>
         </div>
 
@@ -227,6 +217,7 @@
     // --- State Management ---
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw5WivkyCKH6ekz0XDU0jyOKltpygxthOEzkCNBozBp641nQB-n2fAN2VRdK9TxnCt5/exec";
     const SUPPORTED_YEARS = ["2026", "2027"];
+    const scheduleCache = {}; // In-memory cache per year so cross-year calendar paging is instant
 
     function getDefaultYear() {
       const saved = localStorage.getItem("bible_selected_year");
@@ -256,29 +247,30 @@
       return `${y}-${m}-${d}`;
     }
 
-    function updateYearSwitcherUI() {
+    function updateYearUI() {
       const subtitle = document.getElementById("plan-subtitle");
       if (subtitle) {
         subtitle.textContent = `${selectedYear} Reading Plan`;
       }
-
-      document.querySelectorAll(".year-btn").forEach((btn) => {
-        const isActive = btn.dataset.year === selectedYear;
-        btn.className = isActive
-          ? "year-btn px-2.5 py-1 text-xs font-semibold rounded-full transition-colors bg-amber-500 text-slate-950"
-          : "year-btn px-2.5 py-1 text-xs font-semibold rounded-full transition-colors text-slate-400 hover:text-slate-200";
-      });
+      const yearSelect = document.getElementById("year-select");
+      if (yearSelect) {
+        yearSelect.value = String(calendarViewYear);
+      }
     }
 
-    async function switchYear(year) {
+    // options: { targetMonth?: number, targetDate?: string, forceRefresh?: boolean }
+    async function switchYear(year, options = {}) {
       const nextYear = String(year);
-      if (!SUPPORTED_YEARS.includes(nextYear) || nextYear === selectedYear) return;
+      if (!SUPPORTED_YEARS.includes(nextYear)) return;
+      if (nextYear === selectedYear && !options.forceRefresh && options.targetMonth === undefined && !options.targetDate) {
+        return;
+      }
 
       selectedYear = nextYear;
       localStorage.setItem("bible_selected_year", selectedYear);
       calendarViewYear = parseInt(selectedYear, 10);
-      updateYearSwitcherUI();
-      await loadSchedule();
+      updateYearUI();
+      await loadSchedule(options);
     }
 
     function updateLockUI() {
@@ -505,7 +497,7 @@
           savedPin = "";
           updateLockUI();
           setSyncStatus("error", "Wrong PIN");
-          await loadSchedule();
+          await loadSchedule({ forceRefresh: true });
           document.getElementById("auth-error-msg").classList.remove("hidden");
           document.getElementById("auth-modal").classList.remove("hidden");
           return;
@@ -519,18 +511,35 @@
     }
 
     // --- Load Schedule & Render ---
-    async function loadSchedule() {
-      const fetchedSchedule = await fetchScheduleFromSheet(selectedYear);
-      if (fetchedSchedule && fetchedSchedule.length > 0) {
-        scheduleData = fetchedSchedule;
+    async function loadSchedule(options = {}) {
+      if (!options.forceRefresh && scheduleCache[selectedYear]) {
+        scheduleData = scheduleCache[selectedYear];
+        setSyncStatus("synced", "Synced");
       } else {
-        scheduleData = generateFallbackSchedule(selectedYear);
+        const fetchedSchedule = await fetchScheduleFromSheet(selectedYear);
+        if (fetchedSchedule && fetchedSchedule.length > 0) {
+          scheduleData = fetchedSchedule;
+          scheduleCache[selectedYear] = fetchedSchedule;
+        } else {
+          scheduleData = generateFallbackSchedule(selectedYear);
+        }
       }
 
       const todayISO = getLocalTodayISO();
       calendarViewYear = parseInt(selectedYear, 10);
 
-      if (scheduleData.some(d => d.date === todayISO)) {
+      if (options.targetDate) {
+        activeDateStr = scheduleData.some(d => d.date === options.targetDate)
+          ? options.targetDate
+          : (scheduleData[0]?.date || `${selectedYear}-01-01`);
+        const dObj = new Date(activeDateStr + "T00:00:00");
+        calendarViewMonth = !isNaN(dObj) ? dObj.getMonth() : 0;
+      } else if (options.targetMonth !== undefined) {
+        calendarViewMonth = options.targetMonth;
+        const monthPrefix = `${selectedYear}-${String(calendarViewMonth + 1).padStart(2, '0')}-`;
+        const firstDayInMonth = scheduleData.find(d => d.date.startsWith(monthPrefix));
+        activeDateStr = firstDayInMonth ? firstDayInMonth.date : (scheduleData[0]?.date || `${selectedYear}-01-01`);
+      } else if (scheduleData.some(d => d.date === todayISO)) {
         activeDateStr = todayISO;
         calendarViewMonth = new Date().getMonth();
       } else {
@@ -539,13 +548,14 @@
         calendarViewMonth = !isNaN(firstDateObj) ? firstDateObj.getMonth() : 0;
       }
 
-      populateMonthDropdown();
+      populateDropdowns();
       renderAll();
     }
 
     async function initApp() {
+      populateDropdowns();
       setupEventListeners();
-      updateYearSwitcherUI();
+      updateYearUI();
       updateLockUI();
       await loadSchedule();
       lucide.createIcons();
@@ -559,25 +569,37 @@
         });
       });
 
+      scheduleCache[selectedYear] = scheduleData;
       localStorage.setItem(`bible_${selectedYear}_completions`, JSON.stringify(completions));
       renderAll();
       syncRowsToSheet(changedRowNumbers);
     }
 
-    function populateMonthDropdown() {
-      const select = document.getElementById("month-select");
-      select.innerHTML = "";
+    function populateDropdowns() {
+      const monthSelect = document.getElementById("month-select");
+      monthSelect.innerHTML = "";
       MONTH_NAMES.forEach((name, index) => {
         const option = document.createElement("option");
         option.value = index;
         option.textContent = name;
         if (index === calendarViewMonth) option.selected = true;
-        select.appendChild(option);
+        monthSelect.appendChild(option);
+      });
+
+      const yearSelect = document.getElementById("year-select");
+      yearSelect.innerHTML = "";
+      SUPPORTED_YEARS.forEach((yr) => {
+        const option = document.createElement("option");
+        option.value = yr;
+        option.textContent = yr;
+        if (yr === String(calendarViewYear)) option.selected = true;
+        yearSelect.appendChild(option);
       });
     }
 
     // --- Rendering Functions ---
     function renderAll() {
+      updateYearUI();
       renderProgressStats();
       renderFocusCard();
       renderCalendar();
@@ -675,8 +697,8 @@
       const grid = document.getElementById("calendar-grid");
       grid.innerHTML = "";
 
-      document.getElementById("calendar-month-title").textContent = `${MONTH_NAMES[calendarViewMonth]} ${calendarViewYear}`;
       document.getElementById("month-select").value = calendarViewMonth;
+      document.getElementById("year-select").value = String(calendarViewYear);
 
       const firstDay = new Date(calendarViewYear, calendarViewMonth, 1).getDay();
       const daysInMonth = new Date(calendarViewYear, calendarViewMonth + 1, 0).getDate();
@@ -759,13 +781,7 @@
 
     // --- Event Listeners ---
     function setupEventListeners() {
-      document.querySelectorAll(".year-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          switchYear(btn.dataset.year);
-        });
-      });
-
-      document.getElementById("prev-day-btn").addEventListener("click", () => {
+      document.getElementById("prev-day-btn").addEventListener("click", async () => {
         const idx = scheduleData.findIndex(d => d.date === activeDateStr);
         if (idx > 0) {
           activeDateStr = scheduleData[idx - 1].date;
@@ -773,22 +789,37 @@
           calendarViewYear = dObj.getFullYear();
           calendarViewMonth = dObj.getMonth();
           renderAll();
+        } else if (idx === 0) {
+          const prevYear = String(parseInt(selectedYear, 10) - 1);
+          if (SUPPORTED_YEARS.includes(prevYear)) {
+            await switchYear(prevYear, { targetDate: `${prevYear}-12-31` });
+          }
         }
       });
 
-      document.getElementById("next-day-btn").addEventListener("click", () => {
+      document.getElementById("next-day-btn").addEventListener("click", async () => {
         const idx = scheduleData.findIndex(d => d.date === activeDateStr);
-        if (idx < scheduleData.length - 1) {
+        if (idx >= 0 && idx < scheduleData.length - 1) {
           activeDateStr = scheduleData[idx + 1].date;
           const dObj = new Date(activeDateStr + "T00:00:00");
           calendarViewYear = dObj.getFullYear();
           calendarViewMonth = dObj.getMonth();
           renderAll();
+        } else if (idx === scheduleData.length - 1) {
+          const nextYear = String(parseInt(selectedYear, 10) + 1);
+          if (SUPPORTED_YEARS.includes(nextYear)) {
+            await switchYear(nextYear, { targetDate: `${nextYear}-01-01` });
+          }
         }
       });
 
-      document.getElementById("today-btn").addEventListener("click", () => {
+      document.getElementById("today-btn").addEventListener("click", async () => {
         const todayISO = getLocalTodayISO();
+        const realYear = todayISO.slice(0, 4);
+        if (SUPPORTED_YEARS.includes(realYear) && realYear !== selectedYear) {
+          await switchYear(realYear, { targetDate: todayISO });
+          return;
+        }
         activeDateStr = scheduleData.some(d => d.date === todayISO) ? todayISO : scheduleData[0].date;
         const dObj = new Date(activeDateStr + "T00:00:00");
         calendarViewYear = dObj.getFullYear();
@@ -809,36 +840,49 @@
         });
       });
 
-      document.getElementById("cal-prev-month").addEventListener("click", () => {
+      document.getElementById("cal-prev-month").addEventListener("click", async () => {
         if (calendarViewMonth > 0) {
           calendarViewMonth--;
+          renderAll();
         } else {
-          calendarViewMonth = 11;
-          calendarViewYear--;
+          const prevYear = String(calendarViewYear - 1);
+          if (SUPPORTED_YEARS.includes(prevYear)) {
+            await switchYear(prevYear, { targetMonth: 11 });
+          }
         }
-        renderAll();
       });
 
-      document.getElementById("cal-next-month").addEventListener("click", () => {
+      document.getElementById("cal-next-month").addEventListener("click", async () => {
         if (calendarViewMonth < 11) {
           calendarViewMonth++;
+          renderAll();
         } else {
-          calendarViewMonth = 0;
-          calendarViewYear++;
+          const nextYear = String(calendarViewYear + 1);
+          if (SUPPORTED_YEARS.includes(nextYear)) {
+            await switchYear(nextYear, { targetMonth: 0 });
+          }
         }
-        renderAll();
       });
 
-      document.getElementById("cal-today-btn").addEventListener("click", () => {
+      document.getElementById("cal-today-btn").addEventListener("click", async () => {
         const now = new Date();
+        const realYear = String(now.getFullYear());
+        if (SUPPORTED_YEARS.includes(realYear) && realYear !== selectedYear) {
+          await switchYear(realYear, { targetMonth: now.getMonth() });
+          return;
+        }
         calendarViewYear = parseInt(selectedYear, 10);
-        calendarViewMonth = String(now.getFullYear()) === selectedYear ? now.getMonth() : 0;
+        calendarViewMonth = realYear === selectedYear ? now.getMonth() : 0;
         renderAll();
       });
 
       document.getElementById("month-select").addEventListener("change", (e) => {
         calendarViewMonth = parseInt(e.target.value, 10);
         renderAll();
+      });
+
+      document.getElementById("year-select").addEventListener("change", async (e) => {
+        await switchYear(e.target.value, { targetMonth: calendarViewMonth });
       });
 
       // Lock / Unlock Modal Controls
