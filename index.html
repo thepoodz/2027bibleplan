@@ -341,3 +341,461 @@
               resolvedParts.push(`${currentBook} ${ch}`);
             }
             continue;
+          }
+        }
+
+        resolvedParts.push(currentBook ? `${currentBook} ${chapterExpr}` : part);
+      }
+
+      return resolvedParts;
+    }
+
+    // --- Fetch Schedule & Status from Google Apps Script ---
+    async function fetchScheduleFromSheet() {
+      setSyncStatus("loading", "Syncing...");
+      try {
+        const response = await fetch(APPS_SCRIPT_URL);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const rows = await response.json();
+
+        const scheduleMap = new Map();
+        let lastDayNum = 0;
+        let lastDateStr = "";
+
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          const rawDay = row.day !== undefined && row.day !== null ? String(row.day) : "";
+          const rawDate = row.date ? String(row.date) : "";
+          const rawReading = row.reading ? String(row.reading) : "";
+          const isReadInSheet = String(row.status || "").trim().toLowerCase() === "read";
+
+          if (rawDate.trim()) {
+            lastDateStr = normalizeDateToISO(rawDate);
+            lastDayNum = parseInt(rawDay, 10) || (lastDayNum + 1);
+          } else if (rawDay.trim()) {
+            lastDayNum = parseInt(rawDay, 10) || lastDayNum;
+          }
+
+          if (!lastDateStr || !rawReading.trim()) continue;
+
+          if (!scheduleMap.has(lastDateStr)) {
+            scheduleMap.set(lastDateStr, {
+              day: lastDayNum,
+              date: lastDateStr,
+              items: []
+            });
+          }
+
+          const dayEntry = scheduleMap.get(lastDateStr);
+          const passageParts = parseReadingCell(rawReading);
+
+          passageParts.forEach((part) => {
+            const pIdx = dayEntry.items.length + 1;
+            const itemId = `d${dayEntry.day}_p${pIdx}`;
+            dayEntry.items.push({
+              id: itemId,
+              rowNumber: row.rowNumber,
+              label: part,
+              done: isReadInSheet
+            });
+          });
+        }
+
+        setSyncStatus("synced", "Synced");
+        return Array.from(scheduleMap.values());
+      } catch (err) {
+        console.error("Failed to fetch from Google Sheet:", err);
+        setSyncStatus("error", "Offline");
+        return null;
+      }
+    }
+
+    // --- Push Status Updates to Column D in Google Sheet ---
+    async function syncRowsToSheet(rowNumbers) {
+      const uniqueRows = [...new Set(rowNumbers.filter(r => r && r >= 2))];
+      if (uniqueRows.length === 0) return;
+
+      const updates = uniqueRows.map(rowNum => {
+        const itemsForRow = [];
+        scheduleData.forEach(day => {
+          day.items.forEach(item => {
+            if (item.rowNumber === rowNum) itemsForRow.push(item);
+          });
+        });
+        const allRowItemsDone = itemsForRow.length > 0 && itemsForRow.every(i => i.done);
+        return {
+          rowNumber: rowNum,
+          status: allRowItemsDone ? "Read" : ""
+        };
+      });
+
+      setSyncStatus("saving", "Saving...");
+      try {
+        const response = await fetch(APPS_SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: JSON.stringify({ pin: savedPin, updates })
+        });
+        const result = await response.json();
+
+        if (!result.success) {
+          localStorage.removeItem("bible_2027_pin");
+          savedPin = "";
+          updateLockUI();
+          setSyncStatus("error", "Wrong PIN");
+          await loadSchedule();
+          document.getElementById("auth-error-msg").classList.remove("hidden");
+          document.getElementById("auth-modal").classList.remove("hidden");
+          return;
+        }
+
+        setSyncStatus("synced", "Synced");
+      } catch (err) {
+        console.error("Failed to sync to Google Sheet:", err);
+        setSyncStatus("error", "Sync Error");
+      }
+    }
+
+    // --- Load Schedule & Render ---
+    async function loadSchedule() {
+      const fetchedSchedule = await fetchScheduleFromSheet();
+      if (fetchedSchedule && fetchedSchedule.length > 0) {
+        scheduleData = fetchedSchedule;
+      } else {
+        scheduleData = generateFallbackSchedule();
+      }
+
+      const todayISO = new Date().toISOString().split('T')[0];
+      if (scheduleData.some(d => d.date === todayISO)) {
+        activeDateStr = todayISO;
+        calendarViewMonth = new Date().getMonth();
+      } else {
+        activeDateStr = scheduleData[0]?.date || "2027-01-01";
+        calendarViewMonth = 0;
+      }
+
+      populateMonthDropdown();
+      renderAll();
+    }
+
+    async function initApp() {
+      setupEventListeners();
+      updateLockUI();
+      await loadSchedule();
+      lucide.createIcons();
+    }
+
+    function saveState(changedRowNumbers = []) {
+      const completions = {};
+      scheduleData.forEach(day => {
+        day.items.forEach(item => {
+          if (item.done) completions[item.id] = true;
+        });
+      });
+
+      localStorage.setItem("bible_2027_completions", JSON.stringify(completions));
+      renderAll();
+      syncRowsToSheet(changedRowNumbers);
+    }
+
+    function populateMonthDropdown() {
+      const select = document.getElementById("month-select");
+      select.innerHTML = "";
+      MONTH_NAMES.forEach((name, index) => {
+        const option = document.createElement("option");
+        option.value = index;
+        option.textContent = name;
+        if (index === calendarViewMonth) option.selected = true;
+        select.appendChild(option);
+      });
+    }
+
+    // --- Rendering Functions ---
+    function renderAll() {
+      renderProgressStats();
+      renderFocusCard();
+      renderCalendar();
+      updateLockUI();
+    }
+
+    function renderProgressStats() {
+      let totalItems = 0;
+      let completedItems = 0;
+      let completedDays = 0;
+
+      scheduleData.forEach(day => {
+        const allDone = day.items.length > 0 && day.items.every(i => i.done);
+        if (allDone) completedDays++;
+        
+        day.items.forEach(item => {
+          totalItems++;
+          if (item.done) completedItems++;
+        });
+      });
+
+      const percent = totalItems > 0 ? Math.round((completedItems / totalItems) * 100) : 0;
+
+      document.getElementById("progress-percent").textContent = `${percent}% Completed`;
+      document.getElementById("progress-bar-fill").style.width = `${percent}%`;
+      document.getElementById("completed-days-count").textContent = completedDays;
+      document.getElementById("remaining-days-count").textContent = 365 - completedDays;
+      document.getElementById("streak-count").textContent = completedDays;
+    }
+
+    function renderFocusCard() {
+      const dayData = scheduleData.find(d => d.date === activeDateStr) || scheduleData[0];
+      if (!dayData) return;
+
+      const dateObj = new Date(dayData.date + "T00:00:00");
+      const dateFormatted = isNaN(dateObj) 
+        ? dayData.date 
+        : dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', weekday: 'short' });
+
+      document.getElementById("focus-date-str").textContent = dateFormatted;
+      document.getElementById("focus-label").textContent = `Day ${dayData.day} Reading`;
+
+      const listContainer = document.getElementById("focus-items-list");
+      listContainer.innerHTML = "";
+
+      const allDone = dayData.items.length > 0 && dayData.items.every(i => i.done);
+
+      dayData.items.forEach((item) => {
+        const itemEl = document.createElement("div");
+        itemEl.className = `flex items-center justify-between p-3 rounded-xl border transition-all cursor-pointer ${
+          item.done 
+            ? 'bg-amber-500/10 border-amber-500/30 text-amber-200' 
+            : 'bg-slate-800/60 border-slate-700/60 text-slate-200 hover:border-slate-600'
+        }`;
+        
+        itemEl.innerHTML = `
+          <div class="flex items-center space-x-3">
+            <div class="w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
+              item.done ? 'bg-amber-500 border-amber-500 text-slate-950' : 'border-slate-600 bg-slate-900'
+            }">
+              ${item.done ? '<i data-lucide="check" class="w-3.5 h-3.5 stroke-[3]"></i>' : ''}
+            </div>
+            <span class="font-semibold text-sm ${item.done ? 'line-through text-slate-400' : ''}">${item.label}</span>
+          </div>
+        `;
+
+        itemEl.addEventListener("click", () => {
+          requireAuth(() => {
+            item.done = !item.done;
+            if (dayData.items.every(i => i.done)) {
+              triggerConfetti();
+            }
+            saveState([item.rowNumber]);
+          });
+        });
+
+        listContainer.appendChild(itemEl);
+      });
+
+      const masterBtn = document.getElementById("toggle-all-btn");
+      const masterText = document.getElementById("toggle-all-text");
+
+      if (allDone) {
+        masterBtn.className = "w-full py-3 px-4 rounded-xl font-bold text-sm transition-all duration-200 flex items-center justify-center space-x-2 shadow-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700";
+        masterText.textContent = "Mark Day as Unread";
+      } else {
+        masterBtn.className = "w-full py-3 px-4 rounded-xl font-bold text-sm transition-all duration-200 flex items-center justify-center space-x-2 shadow-md bg-amber-500 hover:bg-amber-400 text-slate-950";
+        masterText.textContent = "Mark All Chapters Complete";
+      }
+    }
+
+    function renderCalendar() {
+      const grid = document.getElementById("calendar-grid");
+      grid.innerHTML = "";
+
+      document.getElementById("calendar-month-title").textContent = `${MONTH_NAMES[calendarViewMonth]} ${calendarViewYear}`;
+      document.getElementById("month-select").value = calendarViewMonth;
+
+      const firstDay = new Date(calendarViewYear, calendarViewMonth, 1).getDay();
+      const daysInMonth = new Date(calendarViewYear, calendarViewMonth + 1, 0).getDate();
+
+      for (let i = 0; i < firstDay; i++) {
+        const emptyCell = document.createElement("div");
+        emptyCell.className = "min-h-[80px] bg-slate-950/40 border border-slate-800/40 rounded-xl p-1 opacity-30";
+        grid.appendChild(emptyCell);
+      }
+
+      for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+        const monthStr = String(calendarViewMonth + 1).padStart(2, '0');
+        const dayStr = String(dayNum).padStart(2, '0');
+        const dateKey = `${calendarViewYear}-${monthStr}-${dayStr}`;
+
+        const dayData = scheduleData.find(d => d.date === dateKey);
+        
+        const cell = document.createElement("div");
+        const isSelected = dateKey === activeDateStr;
+        
+        let doneCount = 0;
+        let totalCount = 0;
+        let isFullyComplete = false;
+
+        if (dayData) {
+          totalCount = dayData.items.length;
+          doneCount = dayData.items.filter(i => i.done).length;
+          isFullyComplete = totalCount > 0 && doneCount === totalCount;
+        }
+
+        let statusStyles = "bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700";
+        if (isSelected) {
+          statusStyles = "bg-slate-800 border-amber-500 ring-2 ring-amber-500/30 text-amber-300";
+        } else if (isFullyComplete) {
+          statusStyles = "bg-amber-500/10 border-amber-500/30 text-amber-200";
+        } else if (doneCount > 0) {
+          statusStyles = "bg-slate-800/80 border-sky-500/40 text-sky-200";
+        }
+
+        cell.className = `min-h-[80px] border rounded-xl p-1.5 flex flex-col justify-between transition-all cursor-pointer ${statusStyles}`;
+
+        let itemsHTML = '';
+        if (dayData) {
+          dayData.items.forEach(item => {
+            itemsHTML += `
+              <div class="text-[10px] leading-tight px-1 py-0.5 rounded ${
+                item.done ? 'bg-amber-500/20 text-amber-300 font-semibold line-through' : 'bg-slate-800 text-slate-400'
+              } truncate">
+                ${item.label}
+              </div>
+            `;
+          });
+        }
+
+        cell.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold ${isSelected ? 'text-amber-400' : 'text-slate-200'}">${dayNum}</span>
+            ${isFullyComplete ? '<i data-lucide="check-circle" class="w-3.5 h-3.5 text-amber-400"></i>' : ''}
+          </div>
+          <div class="space-y-0.5 mt-1">
+            ${itemsHTML}
+          </div>
+        `;
+
+        cell.addEventListener("click", () => {
+          activeDateStr = dateKey;
+          renderAll();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+
+        grid.appendChild(cell);
+      }
+    }
+
+    function triggerConfetti() {
+      if (typeof confetti === 'function') {
+        confetti({ particleCount: 60, spread: 60, origin: { y: 0.7 } });
+      }
+    }
+
+    // --- Event Listeners ---
+    function setupEventListeners() {
+      document.getElementById("prev-day-btn").addEventListener("click", () => {
+        const idx = scheduleData.findIndex(d => d.date === activeDateStr);
+        if (idx > 0) {
+          activeDateStr = scheduleData[idx - 1].date;
+          calendarViewMonth = new Date(activeDateStr + "T00:00:00").getMonth();
+          renderAll();
+        }
+      });
+
+      document.getElementById("next-day-btn").addEventListener("click", () => {
+        const idx = scheduleData.findIndex(d => d.date === activeDateStr);
+        if (idx < scheduleData.length - 1) {
+          activeDateStr = scheduleData[idx + 1].date;
+          calendarViewMonth = new Date(activeDateStr + "T00:00:00").getMonth();
+          renderAll();
+        }
+      });
+
+      document.getElementById("today-btn").addEventListener("click", () => {
+        const todayISO = new Date().toISOString().split('T')[0];
+        activeDateStr = scheduleData.some(d => d.date === todayISO) ? todayISO : scheduleData[0].date;
+        calendarViewMonth = new Date(activeDateStr + "T00:00:00").getMonth();
+        renderAll();
+      });
+
+      document.getElementById("toggle-all-btn").addEventListener("click", () => {
+        requireAuth(() => {
+          const dayData = scheduleData.find(d => d.date === activeDateStr);
+          if (dayData) {
+            const allDone = dayData.items.every(i => i.done);
+            dayData.items.forEach(i => i.done = !allDone);
+            if (!allDone) triggerConfetti();
+            const rowNumbers = dayData.items.map(i => i.rowNumber);
+            saveState(rowNumbers);
+          }
+        });
+      });
+
+      document.getElementById("cal-prev-month").addEventListener("click", () => {
+        if (calendarViewMonth > 0) {
+          calendarViewMonth--;
+        } else {
+          calendarViewMonth = 11;
+          calendarViewYear--;
+        }
+        renderAll();
+      });
+
+      document.getElementById("cal-next-month").addEventListener("click", () => {
+        if (calendarViewMonth < 11) {
+          calendarViewMonth++;
+        } else {
+          calendarViewMonth = 0;
+          calendarViewYear++;
+        }
+        renderAll();
+      });
+
+      document.getElementById("cal-today-btn").addEventListener("click", () => {
+        calendarViewYear = 2027;
+        calendarViewMonth = 0;
+        renderAll();
+      });
+
+      document.getElementById("month-select").addEventListener("change", (e) => {
+        calendarViewMonth = parseInt(e.target.value, 10);
+        renderAll();
+      });
+
+      // Lock / Unlock Modal Controls
+      document.getElementById("lock-toggle-btn").addEventListener("click", () => {
+        if (savedPin) {
+          localStorage.removeItem("bible_2027_pin");
+          savedPin = "";
+          updateLockUI();
+        } else {
+          requireAuth(() => {});
+        }
+      });
+
+      document.getElementById("close-auth-btn").addEventListener("click", () => {
+        pendingAction = null;
+        document.getElementById("auth-modal").classList.add("hidden");
+      });
+
+      document.getElementById("auth-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const entered = document.getElementById("pin-input").value.trim();
+        if (!entered) return;
+
+        savedPin = entered;
+        localStorage.setItem("bible_2027_pin", savedPin);
+        document.getElementById("auth-modal").classList.add("hidden");
+        updateLockUI();
+
+        if (pendingAction) {
+          const action = pendingAction;
+          pendingAction = null;
+          action();
+        }
+      });
+    }
+
+    // Start App
+    window.addEventListener("DOMContentLoaded", initApp);
+  </script>
+</body>
+</html>
