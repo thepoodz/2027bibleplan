@@ -248,10 +248,6 @@
     }
 
     function updateYearUI() {
-      const subtitle = document.getElementById("plan-subtitle");
-      if (subtitle) {
-        subtitle.textContent = `${selectedYear} Reading Plan`;
-      }
       const yearSelect = document.getElementById("year-select");
       if (yearSelect) {
         yearSelect.value = String(calendarViewYear);
