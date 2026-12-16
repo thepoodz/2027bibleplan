@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Bryan's Bible Reading — 2027 Reading Plan</title>
+  <title>Bible Reading</title>
   
   <!-- PWA Metadata -->
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#0f172a">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Bryan's Bible Reading">
+  <meta name="apple-mobile-web-app-title" content="Bible Reading">
   
   <!-- Tailwind CSS & Lucide Icons -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -35,28 +35,38 @@
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans pb-10">
 
   <!-- Header -->
-  <header class="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between shadow-md">
+  <header class="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-md">
     <div class="flex items-center space-x-3">
       <div class="bg-amber-500/10 p-2 rounded-xl border border-amber-500/20 text-amber-400">
         <i data-lucide="book-open" class="w-6 h-6"></i>
       </div>
       <div>
-        <h1 class="font-bold text-lg text-slate-100 leading-tight">Bryan's Bible Reading</h1>
-        <p class="text-xs text-slate-400">2027 Reading Plan</p>
+        <h1 class="font-bold text-lg text-slate-100 leading-tight">Bible Reading</h1>
+        <p id="plan-subtitle" class="text-xs text-slate-400">2027 Reading Plan</p>
       </div>
     </div>
 
     <div class="flex items-center space-x-2">
+      <!-- Year Switcher -->
+      <div class="inline-flex items-center bg-slate-800/90 p-0.5 rounded-full border border-slate-700/70" role="tablist" aria-label="Reading Plan Year">
+        <button type="button" class="year-btn px-2.5 py-1 text-xs font-semibold rounded-full transition-colors text-slate-400 hover:text-slate-200" data-year="2026">
+          2026
+        </button>
+        <button type="button" class="year-btn px-2.5 py-1 text-xs font-semibold rounded-full transition-colors bg-amber-500 text-slate-950" data-year="2027">
+          2027
+        </button>
+      </div>
+
       <!-- Lock / Unlock Button -->
       <button id="lock-toggle-btn" class="flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 text-slate-300 transition-colors" title="Toggle Edit Lock">
         <i id="lock-icon" data-lucide="lock" class="w-3.5 h-3.5 text-amber-400"></i>
-        <span id="lock-label">Locked</span>
+        <span id="lock-label" class="hidden sm:inline">Locked</span>
       </button>
 
       <!-- Sync Status Pill -->
       <div id="sync-badge" class="flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700/70 text-slate-400">
         <span id="sync-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
-        <span id="sync-text">Loading...</span>
+        <span id="sync-text" class="hidden sm:inline">Loading...</span>
       </div>
     </div>
   </header>
@@ -82,7 +92,7 @@
       </div>
 
       <div class="flex justify-between text-xs text-slate-400 font-medium">
-        <span><strong id="completed-days-count" class="text-slate-200">0</strong> / 365 Days</span>
+        <span><strong id="completed-days-count" class="text-slate-200">0</strong> / <span id="total-days-count">365</span> Days</span>
         <span><strong id="remaining-days-count" class="text-slate-200">365</strong> Days Left</span>
       </div>
     </section>
@@ -216,9 +226,19 @@
 
     // --- State Management ---
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw5WivkyCKH6ekz0XDU0jyOKltpygxthOEzkCNBozBp641nQB-n2fAN2VRdK9TxnCt5/exec";
+    const SUPPORTED_YEARS = ["2026", "2027"];
+
+    function getDefaultYear() {
+      const saved = localStorage.getItem("bible_selected_year");
+      if (saved && SUPPORTED_YEARS.includes(saved)) return saved;
+      const currentYearStr = String(new Date().getFullYear());
+      return SUPPORTED_YEARS.includes(currentYearStr) ? currentYearStr : "2027";
+    }
+
+    let selectedYear = getDefaultYear();
     let scheduleData = [];
-    let activeDateStr = "2027-01-01";
-    let calendarViewYear = 2027;
+    let activeDateStr = `${selectedYear}-01-01`;
+    let calendarViewYear = parseInt(selectedYear, 10);
     let calendarViewMonth = 0; // 0 = Jan
     let savedPin = localStorage.getItem("bible_2027_pin") || "";
     let pendingAction = null;
@@ -227,6 +247,39 @@
       "January", "February", "March", "April", "May", "June",
       "July", "August", "September", "October", "November", "December"
     ];
+
+    function getLocalTodayISO() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function updateYearSwitcherUI() {
+      const subtitle = document.getElementById("plan-subtitle");
+      if (subtitle) {
+        subtitle.textContent = `${selectedYear} Reading Plan`;
+      }
+
+      document.querySelectorAll(".year-btn").forEach((btn) => {
+        const isActive = btn.dataset.year === selectedYear;
+        btn.className = isActive
+          ? "year-btn px-2.5 py-1 text-xs font-semibold rounded-full transition-colors bg-amber-500 text-slate-950"
+          : "year-btn px-2.5 py-1 text-xs font-semibold rounded-full transition-colors text-slate-400 hover:text-slate-200";
+      });
+    }
+
+    async function switchYear(year) {
+      const nextYear = String(year);
+      if (!SUPPORTED_YEARS.includes(nextYear) || nextYear === selectedYear) return;
+
+      selectedYear = nextYear;
+      localStorage.setItem("bible_selected_year", selectedYear);
+      calendarViewYear = parseInt(selectedYear, 10);
+      updateYearSwitcherUI();
+      await loadSchedule();
+    }
 
     function updateLockUI() {
       const icon = document.getElementById("lock-icon");
@@ -273,12 +326,19 @@
     }
 
     // --- Mock Fallback Schedule Generator ---
-    function generateFallbackSchedule() {
+    function generateFallbackSchedule(yearStr) {
+      const yr = parseInt(yearStr, 10) || 2027;
+      const isLeapYear = (yr % 4 === 0 && yr % 100 !== 0) || (yr % 400 === 0);
+      const totalDays = isLeapYear ? 366 : 365;
       const schedule = [];
-      let currentDate = new Date(2027, 0, 1);
+      let currentDate = new Date(yr, 0, 1);
       
-      for (let dayNum = 1; dayNum <= 365; dayNum++) {
-        const dateStr = currentDate.toISOString().split('T')[0];
+      for (let dayNum = 1; dayNum <= totalDays; dayNum++) {
+        const y = currentDate.getFullYear();
+        const m = String(currentDate.getMonth() + 1).padStart(2, '0');
+        const d = String(currentDate.getDate()).padStart(2, '0');
+        const dateStr = `${y}-${m}-${d}`;
+
         schedule.push({
           day: dayNum,
           date: dateStr,
@@ -351,12 +411,14 @@
     }
 
     // --- Fetch Schedule & Status from Google Apps Script ---
-    async function fetchScheduleFromSheet() {
+    async function fetchScheduleFromSheet(year) {
       setSyncStatus("loading", "Syncing...");
       try {
-        const response = await fetch(APPS_SCRIPT_URL);
+        const url = `${APPS_SCRIPT_URL}?year=${encodeURIComponent(year)}`;
+        const response = await fetch(url);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const rows = await response.json();
+        const payload = await response.json();
+        const rows = Array.isArray(payload) ? payload : (payload.rows || []);
 
         const scheduleMap = new Map();
         let lastDayNum = 0;
@@ -434,7 +496,7 @@
         const response = await fetch(APPS_SCRIPT_URL, {
           method: "POST",
           headers: { "Content-Type": "text/plain" },
-          body: JSON.stringify({ pin: savedPin, updates })
+          body: JSON.stringify({ year: selectedYear, pin: savedPin, updates })
         });
         const result = await response.json();
 
@@ -458,20 +520,23 @@
 
     // --- Load Schedule & Render ---
     async function loadSchedule() {
-      const fetchedSchedule = await fetchScheduleFromSheet();
+      const fetchedSchedule = await fetchScheduleFromSheet(selectedYear);
       if (fetchedSchedule && fetchedSchedule.length > 0) {
         scheduleData = fetchedSchedule;
       } else {
-        scheduleData = generateFallbackSchedule();
+        scheduleData = generateFallbackSchedule(selectedYear);
       }
 
-      const todayISO = new Date().toISOString().split('T')[0];
+      const todayISO = getLocalTodayISO();
+      calendarViewYear = parseInt(selectedYear, 10);
+
       if (scheduleData.some(d => d.date === todayISO)) {
         activeDateStr = todayISO;
         calendarViewMonth = new Date().getMonth();
       } else {
-        activeDateStr = scheduleData[0]?.date || "2027-01-01";
-        calendarViewMonth = 0;
+        activeDateStr = scheduleData[0]?.date || `${selectedYear}-01-01`;
+        const firstDateObj = new Date(activeDateStr + "T00:00:00");
+        calendarViewMonth = !isNaN(firstDateObj) ? firstDateObj.getMonth() : 0;
       }
 
       populateMonthDropdown();
@@ -480,6 +545,7 @@
 
     async function initApp() {
       setupEventListeners();
+      updateYearSwitcherUI();
       updateLockUI();
       await loadSchedule();
       lucide.createIcons();
@@ -493,7 +559,7 @@
         });
       });
 
-      localStorage.setItem("bible_2027_completions", JSON.stringify(completions));
+      localStorage.setItem(`bible_${selectedYear}_completions`, JSON.stringify(completions));
       renderAll();
       syncRowsToSheet(changedRowNumbers);
     }
@@ -522,6 +588,7 @@
       let totalItems = 0;
       let completedItems = 0;
       let completedDays = 0;
+      const totalDays = scheduleData.length || 365;
 
       scheduleData.forEach(day => {
         const allDone = day.items.length > 0 && day.items.every(i => i.done);
@@ -538,7 +605,8 @@
       document.getElementById("progress-percent").textContent = `${percent}% Completed`;
       document.getElementById("progress-bar-fill").style.width = `${percent}%`;
       document.getElementById("completed-days-count").textContent = completedDays;
-      document.getElementById("remaining-days-count").textContent = 365 - completedDays;
+      document.getElementById("total-days-count").textContent = totalDays;
+      document.getElementById("remaining-days-count").textContent = Math.max(0, totalDays - completedDays);
       document.getElementById("streak-count").textContent = completedDays;
     }
 
@@ -691,11 +759,19 @@
 
     // --- Event Listeners ---
     function setupEventListeners() {
+      document.querySelectorAll(".year-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          switchYear(btn.dataset.year);
+        });
+      });
+
       document.getElementById("prev-day-btn").addEventListener("click", () => {
         const idx = scheduleData.findIndex(d => d.date === activeDateStr);
         if (idx > 0) {
           activeDateStr = scheduleData[idx - 1].date;
-          calendarViewMonth = new Date(activeDateStr + "T00:00:00").getMonth();
+          const dObj = new Date(activeDateStr + "T00:00:00");
+          calendarViewYear = dObj.getFullYear();
+          calendarViewMonth = dObj.getMonth();
           renderAll();
         }
       });
@@ -704,15 +780,19 @@
         const idx = scheduleData.findIndex(d => d.date === activeDateStr);
         if (idx < scheduleData.length - 1) {
           activeDateStr = scheduleData[idx + 1].date;
-          calendarViewMonth = new Date(activeDateStr + "T00:00:00").getMonth();
+          const dObj = new Date(activeDateStr + "T00:00:00");
+          calendarViewYear = dObj.getFullYear();
+          calendarViewMonth = dObj.getMonth();
           renderAll();
         }
       });
 
       document.getElementById("today-btn").addEventListener("click", () => {
-        const todayISO = new Date().toISOString().split('T')[0];
+        const todayISO = getLocalTodayISO();
         activeDateStr = scheduleData.some(d => d.date === todayISO) ? todayISO : scheduleData[0].date;
-        calendarViewMonth = new Date(activeDateStr + "T00:00:00").getMonth();
+        const dObj = new Date(activeDateStr + "T00:00:00");
+        calendarViewYear = dObj.getFullYear();
+        calendarViewMonth = dObj.getMonth();
         renderAll();
       });
 
@@ -750,8 +830,9 @@
       });
 
       document.getElementById("cal-today-btn").addEventListener("click", () => {
-        calendarViewYear = 2027;
-        calendarViewMonth = 0;
+        const now = new Date();
+        calendarViewYear = parseInt(selectedYear, 10);
+        calendarViewMonth = String(now.getFullYear()) === selectedYear ? now.getMonth() : 0;
         renderAll();
       });
 
