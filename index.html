@@ -45,12 +45,6 @@
         <p class="text-xs text-slate-400">Daily Reading Tracker</p>
       </div>
     </div>
-    
-    <div class="flex items-center space-x-2">
-      <button id="open-settings-btn" class="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors" title="Sheet Settings">
-        <i data-lucide="settings" class="w-5 h-5"></i>
-      </button>
-    </div>
   </header>
 
   <!-- Main Container -->
@@ -164,43 +158,29 @@
 
   </main>
 
-  <!-- Settings / Google Sheets Modal -->
-  <div id="settings-modal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-      <div class="flex justify-between items-center border-b border-slate-800 pb-3">
-        <h3 class="font-bold text-slate-100 flex items-center space-x-2">
-          <i data-lucide="database" class="w-5 h-5 text-amber-400"></i>
-          <span>Google Sheets CSV Feed</span>
-        </h3>
-        <button id="close-settings-btn" class="text-slate-400 hover:text-white">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-
-      <div class="space-y-3 text-xs text-slate-300">
-        <div>
-          <label class="block font-medium mb-1 text-slate-400">Published Google Sheet CSV URL</label>
-          <input type="text" id="csv-url-input" placeholder="https://docs.google.com/spreadsheets/d/e/2PACX-1vSYXdGsy2wQN4-Rgf_fRWsHGNrNRyqAzaLozIXICbqjUradAyxgeuaaIrfptFEDheC_rFECxbDnolHp/pub?gid=1987652775&single=true&output=csv" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-amber-500 text-xs">
-          <p class="text-[11px] text-slate-500 mt-1">Leave blank and save to revert to your built-in default sheet.</p>
-        </div>
-      </div>
-
-      <div class="pt-2 flex space-x-2">
-        <button id="save-settings-btn" class="flex-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2.5 rounded-xl text-xs transition-colors">
-          Save & Load Schedule
-        </button>
-      </div>
-    </div>
-  </div>
-
   <script>
+    // --- Unregister any old PWA Service Workers & clear stale caches ---
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then((registrations) => {
+        for (const registration of registrations) {
+          registration.unregister();
+        }
+      });
+    }
+    if ('caches' in window) {
+      caches.keys().then((names) => {
+        for (const name of names) {
+          caches.delete(name);
+        }
+      });
+    }
+
     // --- State Management ---
-    const DEFAULT_CSV_URL = "PASTE_YOUR_PUBLISHED_CSV_URL_HERE";
+    const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSYXdGsy2wQN4-Rgf_fRWsHGNrNRyqAzaLozIXICbqjUradAyxgeuaaIrfptFEDheC_rFECxbDnolHp/pub?gid=1987652775&single=true&output=csv";
     let scheduleData = [];
     let activeDateStr = "2027-01-01";
     let calendarViewYear = 2027;
     let calendarViewMonth = 0; // 0 = Jan
-    let sheetCsvUrl = localStorage.getItem("bible_2027_csv_url") || DEFAULT_CSV_URL;
 
     const MONTH_NAMES = [
       "January", "February", "March", "April", "May", "June",
@@ -379,11 +359,10 @@
 
     // --- Load Schedule & Render ---
     async function loadSchedule() {
-      const hasValidUrl = sheetCsvUrl && sheetCsvUrl !== "PASTE_YOUR_PUBLISHED_CSV_URL_HERE";
-      document.getElementById("csv-url-input").value = hasValidUrl ? sheetCsvUrl : "";
+      const hasValidUrl = SHEET_CSV_URL && SHEET_CSV_URL !== "PASTE_YOUR_PUBLISHED_CSV_URL_HERE";
 
       if (hasValidUrl) {
-        const fetchedSchedule = await fetchScheduleFromCSV(sheetCsvUrl);
+        const fetchedSchedule = await fetchScheduleFromCSV(SHEET_CSV_URL);
         if (fetchedSchedule && fetchedSchedule.length > 0) {
           scheduleData = fetchedSchedule;
         } else {
@@ -680,24 +659,6 @@
       document.getElementById("month-select").addEventListener("change", (e) => {
         calendarViewMonth = parseInt(e.target.value, 10);
         renderAll();
-      });
-
-      // Settings Modal
-      const modal = document.getElementById("settings-modal");
-      document.getElementById("open-settings-btn").addEventListener("click", () => modal.classList.remove("hidden"));
-      document.getElementById("close-settings-btn").addEventListener("click", () => modal.classList.add("hidden"));
-      
-      document.getElementById("save-settings-btn").addEventListener("click", async () => {
-        const urlInput = document.getElementById("csv-url-input").value.trim();
-        if (urlInput) {
-          localStorage.setItem("bible_2027_csv_url", urlInput);
-          sheetCsvUrl = urlInput;
-        } else {
-          localStorage.removeItem("bible_2027_csv_url");
-          sheetCsvUrl = DEFAULT_CSV_URL;
-        }
-        modal.classList.add("hidden");
-        await loadSchedule();
       });
     }
 
