@@ -45,6 +45,12 @@
         <p class="text-xs text-slate-400">Daily Reading Tracker</p>
       </div>
     </div>
+
+    <!-- Sync Status Pill -->
+    <div id="sync-badge" class="flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700/70 text-slate-400">
+      <span id="sync-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+      <span id="sync-text">Loading...</span>
+    </div>
   </header>
 
   <!-- Main Container -->
@@ -176,7 +182,7 @@
     }
 
     // --- State Management ---
-    const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSYXdGsy2wQN4-Rgf_fRWsHGNrNRyqAzaLozIXICbqjUradAyxgeuaaIrfptFEDheC_rFECxbDnolHp/pub?gid=1987652775&single=true&output=csv";
+    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw5WivkyCKH6ekz0XDU0jyOKltpygxthOEzkCNBozBp641nQB-n2fAN2VRdK9TxnCt5/exec";
     let scheduleData = [];
     let activeDateStr = "2027-01-01";
     let calendarViewYear = 2027;
@@ -186,6 +192,21 @@
       "January", "February", "March", "April", "May", "June",
       "July", "August", "September", "October", "November", "December"
     ];
+
+    function setSyncStatus(state, label) {
+      const dot = document.getElementById("sync-dot");
+      const text = document.getElementById("sync-text");
+      if (!dot || !text) return;
+
+      text.textContent = label;
+      if (state === "synced") {
+        dot.className = "w-2 h-2 rounded-full bg-emerald-400";
+      } else if (state === "saving" || state === "loading") {
+        dot.className = "w-2 h-2 rounded-full bg-amber-400 animate-pulse";
+      } else {
+        dot.className = "w-2 h-2 rounded-full bg-rose-400";
+      }
+    }
 
     // --- Mock Fallback Schedule Generator ---
     function generateFallbackSchedule() {
@@ -198,8 +219,8 @@
           day: dayNum,
           date: dateStr,
           items: [
-            { id: `d${dayNum}_1`, label: `Day ${dayNum} Passage 1`, done: false },
-            { id: `d${dayNum}_2`, label: `Day ${dayNum} Passage 2`, done: false }
+            { id: `d${dayNum}_1`, rowNumber: null, label: `Day ${dayNum} Passage 1`, done: false },
+            { id: `d${dayNum}_2`, rowNumber: null, label: `Day ${dayNum} Passage 2`, done: false }
           ]
         });
         currentDate.setDate(currentDate.getDate() + 1);
@@ -207,36 +228,10 @@
       return schedule;
     }
 
-    // --- Helper: Properly parse a single CSV row (handles commas inside quotes) ---
-    function parseCSVLine(line) {
-      const result = [];
-      let current = '';
-      let inQuotes = false;
-
-      for (let i = 0; i < line.length; i++) {
-        const char = line[i];
-        if (char === '"') {
-          if (inQuotes && line[i + 1] === '"') {
-            current += '"';
-            i++;
-          } else {
-            inQuotes = !inQuotes;
-          }
-        } else if (char === ',' && !inQuotes) {
-          result.push(current.trim());
-          current = '';
-        } else {
-          current += char;
-        }
-      }
-      result.push(current.trim());
-      return result;
-    }
-
     // --- Helper: Normalize Google Sheets dates to YYYY-MM-DD ---
     function normalizeDateToISO(rawDate) {
       if (!rawDate) return "";
-      const cleaned = rawDate.trim();
+      const cleaned = String(rawDate).trim();
       if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) return cleaned;
 
       const parsed = new Date(cleaned);
@@ -253,8 +248,7 @@
     function parseReadingCell(rawReading) {
       if (!rawReading) return [];
 
-      // Split on &, comma, semicolon, or " and "
-      const rawParts = rawReading
+      const rawParts = String(rawReading)
         .split(/\s*(?:&|,|;|\band\b)\s*/i)
         .map(p => p.trim())
         .filter(Boolean);
@@ -263,7 +257,6 @@
       let currentBook = "";
 
       for (const part of rawParts) {
-        // Match a book name (handles numbered books like "1 Samuel" or "2 John") followed by chapter/verse
         const bookMatch = part.match(/^((?:[1-3]\s+)?[A-Za-z]+(?:\s+[A-Za-z]+)*)\s+(\d.*)$/);
         let chapterExpr = part;
 
@@ -275,7 +268,6 @@
           continue;
         }
 
-        // Check for pure chapter ranges without colons/verses (e.g. "2-3" or "2–4")
         const rangeMatch = chapterExpr.match(/^(\d+)\s*[-–—]\s*(\d+)$/);
         if (rangeMatch && currentBook) {
           const start = parseInt(rangeMatch[1], 10);
@@ -288,35 +280,30 @@
           }
         }
 
-        // Otherwise keep as single item (e.g. "Job 4" or "Psalm 119:1-24")
         resolvedParts.push(currentBook ? `${currentBook} ${chapterExpr}` : part);
       }
 
       return resolvedParts;
     }
 
-    // --- Fetch Schedule from Published Google Sheets CSV ---
-    async function fetchScheduleFromCSV(url) {
+    // --- Fetch Schedule & Status from Google Apps Script ---
+    async function fetchScheduleFromSheet() {
+      setSyncStatus("loading", "Syncing...");
       try {
-        const response = await fetch(url);
+        const response = await fetch(APPS_SCRIPT_URL);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const csvText = await response.text();
-        
-        const lines = csvText.trim().split(/\r?\n/);
-        const savedCompletions = JSON.parse(localStorage.getItem("bible_2027_completions") || "{}");
+        const rows = await response.json();
 
         const scheduleMap = new Map();
         let lastDayNum = 0;
         let lastDateStr = "";
 
-        for (let i = 1; i < lines.length; i++) {
-          if (!lines[i].trim()) continue;
-          
-          // Only read first 3 columns: Day, Date, Reading (ignore any columns after)
-          const cols = parseCSVLine(lines[i]);
-          const rawDay = cols[0] || "";
-          const rawDate = cols[1] || "";
-          const rawReading = cols[2] || "";
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          const rawDay = row.day !== undefined && row.day !== null ? String(row.day) : "";
+          const rawDate = row.date ? String(row.date) : "";
+          const rawReading = row.reading ? String(row.reading) : "";
+          const isReadInSheet = String(row.status || "").trim().toLowerCase() === "read";
 
           // Handle merged cells: carry forward Day and Date when blank
           if (rawDate.trim()) {
@@ -344,30 +331,62 @@
             const itemId = `d${dayEntry.day}_p${pIdx}`;
             dayEntry.items.push({
               id: itemId,
+              rowNumber: row.rowNumber,
               label: part,
-              done: !!savedCompletions[itemId]
+              done: isReadInSheet
             });
           });
         }
 
+        setSyncStatus("synced", "Synced");
         return Array.from(scheduleMap.values());
       } catch (err) {
-        console.error("Failed to fetch Google Sheets CSV:", err);
+        console.error("Failed to fetch from Google Sheet:", err);
+        setSyncStatus("error", "Offline");
         return null;
+      }
+    }
+
+    // --- Push Status Updates to Column D in Google Sheet ---
+    async function syncRowsToSheet(rowNumbers) {
+      const uniqueRows = [...new Set(rowNumbers.filter(r => r && r >= 2))];
+      if (uniqueRows.length === 0) return;
+
+      // Build updates: a sheet row is marked "Read" if all checkboxes linked to that row are done
+      const updates = uniqueRows.map(rowNum => {
+        const itemsForRow = [];
+        scheduleData.forEach(day => {
+          day.items.forEach(item => {
+            if (item.rowNumber === rowNum) itemsForRow.push(item);
+          });
+        });
+        const allRowItemsDone = itemsForRow.length > 0 && itemsForRow.every(i => i.done);
+        return {
+          rowNumber: rowNum,
+          status: allRowItemsDone ? "Read" : ""
+        };
+      });
+
+      setSyncStatus("saving", "Saving...");
+      try {
+        await fetch(APPS_SCRIPT_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain" },
+          body: JSON.stringify({ updates })
+        });
+        setSyncStatus("synced", "Synced");
+      } catch (err) {
+        console.error("Failed to sync to Google Sheet:", err);
+        setSyncStatus("error", "Sync Error");
       }
     }
 
     // --- Load Schedule & Render ---
     async function loadSchedule() {
-      const hasValidUrl = SHEET_CSV_URL && SHEET_CSV_URL !== "PASTE_YOUR_PUBLISHED_CSV_URL_HERE";
-
-      if (hasValidUrl) {
-        const fetchedSchedule = await fetchScheduleFromCSV(SHEET_CSV_URL);
-        if (fetchedSchedule && fetchedSchedule.length > 0) {
-          scheduleData = fetchedSchedule;
-        } else {
-          scheduleData = generateFallbackSchedule();
-        }
+      const fetchedSchedule = await fetchScheduleFromSheet();
+      if (fetchedSchedule && fetchedSchedule.length > 0) {
+        scheduleData = fetchedSchedule;
       } else {
         scheduleData = generateFallbackSchedule();
       }
@@ -392,7 +411,7 @@
       lucide.createIcons();
     }
 
-    function saveState() {
+    function saveState(changedRowNumbers = []) {
       const completions = {};
       scheduleData.forEach(day => {
         day.items.forEach(item => {
@@ -402,6 +421,7 @@
 
       localStorage.setItem("bible_2027_completions", JSON.stringify(completions));
       renderAll();
+      syncRowsToSheet(changedRowNumbers);
     }
 
     function populateMonthDropdown() {
@@ -489,7 +509,7 @@
           if (dayData.items.every(i => i.done)) {
             triggerConfetti();
           }
-          saveState();
+          saveState([item.rowNumber]);
         });
 
         listContainer.appendChild(itemEl);
@@ -626,7 +646,8 @@
           const allDone = dayData.items.every(i => i.done);
           dayData.items.forEach(i => i.done = !allDone);
           if (!allDone) triggerConfetti();
-          saveState();
+          const rowNumbers = dayData.items.map(i => i.rowNumber);
+          saveState(rowNumbers);
         }
       });
 
