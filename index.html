@@ -761,9 +761,9 @@
         if (isSelected) {
           statusStyles = "bg-bible-surface border-bible-parchment ring-2 ring-bible-parchment/30 text-bible-parchment";
         } else if (isFullyComplete) {
-          statusStyles = "bg-bible-chestnut/60 border-bible-warm/50 text-bible-parchment";
+          statusStyles = "bg-emerald-500/10 border-emerald-500/40 text-emerald-200";
         } else if (doneCount > 0) {
-          statusStyles = "bg-bible-surface border-bible-warm/40 text-bible-warm";
+          statusStyles = "bg-bible-surface border-emerald-500/30 text-emerald-300";
         }
 
         cell.className = `min-h-[80px] border rounded-xl p-1.5 flex flex-col justify-between transition-all cursor-pointer ${statusStyles}`;
