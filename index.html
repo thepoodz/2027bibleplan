@@ -227,9 +227,55 @@
     }
 
     // --- Fetch Schedule from Published Google Sheets CSV ---
+    // --- Helper: Properly parse a single CSV row (handles commas inside quotes) ---
+    function parseCSVLine(line) {
+      const result = [];
+      let current = '';
+      let inQuotes = false;
+
+      for (let i = 0; i < line.length; i++) {
+        const char = line[i];
+        if (char === '"') {
+          if (inQuotes && line[i + 1] === '"') {
+            current += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (char === ',' && !inQuotes) {
+          result.push(current.trim());
+          current = '';
+        } else {
+          current += char;
+        }
+      }
+      result.push(current.trim());
+      return result;
+    }
+
+    // --- Helper: Normalize Google Sheets dates to YYYY-MM-DD ---
+    function normalizeDateToISO(rawDate) {
+      if (!rawDate) return "";
+      const cleaned = rawDate.trim();
+      // Already YYYY-MM-DD
+      if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) return cleaned;
+
+      // Handle other formats (e.g. 1/1/2027, Jan 1, 2027, 2027/01/01)
+      const parsed = new Date(cleaned);
+      if (!isNaN(parsed)) {
+        const year = parsed.getFullYear();
+        const month = String(parsed.getMonth() + 1).padStart(2, '0');
+        const day = String(parsed.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+      }
+      return cleaned;
+    }
+
+    // --- Fetch Schedule from Published Google Sheets CSV ---
     async function fetchScheduleFromCSV(url) {
       try {
         const response = await fetch(url);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const csvText = await response.text();
         
         const lines = csvText.trim().split(/\r?\n/);
@@ -240,15 +286,17 @@
         for (let i = 1; i < lines.length; i++) {
           if (!lines[i].trim()) continue;
           
-          // Parse CSV columns: Day, Date, Passage
-          const cols = lines[i].split(',').map(c => c.replace(/^"|"$/g, '').trim());
+          // Parse CSV columns and only read the first 3: Day, Date, Reading (ignores cols 3+)
+          const cols = parseCSVLine(lines[i]);
           
           const dayNum = parseInt(cols[0], 10) || i;
-          const dateStr = cols[1] || "";
-          const rawPassage = cols[2] || "";
+          const dateStr = normalizeDateToISO(cols[1]);
+          const rawReading = cols[2] || "";
 
-          // Splits multiple chapters or ranges (e.g. Genesis 1 & 2) into individual checkboxes
-          const passageParts = rawPassage.split(/&|,/).map(p => p.trim());
+          if (!dateStr || !rawReading) continue;
+
+          // Splits multiple chapters/passages (e.g. "Genesis 1 & 2" or "Genesis 1, Matthew 1") into individual checkboxes
+          const passageParts = rawReading.split(/&|,|;/).map(p => p.trim()).filter(Boolean);
           
           const items = passageParts.map((part, pIdx) => {
             const itemId = `d${dayNum}_p${pIdx + 1}`;
@@ -269,6 +317,7 @@
         return schedule;
       } catch (err) {
         console.error("Failed to fetch Google Sheets CSV:", err);
+        alert("Could not load the Google Sheet CSV. Make sure it is published to the web as a CSV.");
         return null;
       }
     }
