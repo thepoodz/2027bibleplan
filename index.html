@@ -681,18 +681,18 @@
         const itemEl = document.createElement("div");
         itemEl.className = `flex items-center justify-between p-3 rounded-xl border transition-all cursor-pointer ${
           item.done 
-            ? 'bg-bible-chestnut/60 border-bible-warm/50 text-bible-warm' 
+            ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-200' 
             : 'bg-bible-surface border-bible-border text-bible-parchment hover:bg-bible-hover'
         }`;
         
         itemEl.innerHTML = `
           <div class="flex items-center space-x-3">
             <div class="w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
-              item.done ? 'bg-bible-parchment border-bible-parchment text-bible-deep' : 'border-bible-dim bg-bible-deep'
+              item.done ? 'bg-emerald-400 border-emerald-400 text-bible-deep' : 'border-bible-dim bg-bible-deep'
             }">
               ${item.done ? '<i data-lucide="check" class="w-3.5 h-3.5 stroke-[3]"></i>' : ''}
             </div>
-            <span class="font-semibold text-sm ${item.done ? 'line-through text-bible-muted' : ''}">${item.label}</span>
+            <span class="font-semibold text-sm ${item.done ? 'line-through text-emerald-300/70' : ''}">${item.label}</span>
           </div>
         `;
 
