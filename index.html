@@ -47,7 +47,7 @@
     </div>
     
     <div class="flex items-center space-x-2">
-      <button id="open-settings-btn" class="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors">
+      <button id="open-settings-btn" class="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors" title="Sheet Settings">
         <i data-lucide="settings" class="w-5 h-5"></i>
       </button>
     </div>
@@ -180,8 +180,8 @@
       <div class="space-y-3 text-xs text-slate-300">
         <div>
           <label class="block font-medium mb-1 text-slate-400">Published Google Sheet CSV URL</label>
-          <input type="text" id="csv-url-input" placeholder="https://docs.google.com/spreadsheets/d/e/.../pub?output=csv" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-amber-500 text-xs">
-          <p class="text-[11px] text-slate-500 mt-1">In Google Sheets: File > Share > Publish to web > CSV format.</p>
+          <input type="text" id="csv-url-input" placeholder="https://docs.google.com/spreadsheets/d/e/2PACX-1vSYXdGsy2wQN4-Rgf_fRWsHGNrNRyqAzaLozIXICbqjUradAyxgeuaaIrfptFEDheC_rFECxbDnolHp/pub?gid=1987652775&single=true&output=csv" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-amber-500 text-xs">
+          <p class="text-[11px] text-slate-500 mt-1">Leave blank and save to revert to your built-in default sheet.</p>
         </div>
       </div>
 
@@ -194,8 +194,8 @@
   </div>
 
   <script>
-  // --- State Management ---
-    const DEFAULT_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSYXdGsy2wQN4-Rgf_fRWsHGNrNRyqAzaLozIXICbqjUradAyxgeuaaIrfptFEDheC_rFECxbDnolHp/pub?gid=1987652775&single=true&output=csv";
+    // --- State Management ---
+    const DEFAULT_CSV_URL = "PASTE_YOUR_PUBLISHED_CSV_URL_HERE";
     let scheduleData = [];
     let activeDateStr = "2027-01-01";
     let calendarViewYear = 2027;
@@ -227,7 +227,6 @@
       return schedule;
     }
 
-    // --- Fetch Schedule from Published Google Sheets CSV ---
     // --- Helper: Properly parse a single CSV row (handles commas inside quotes) ---
     function parseCSVLine(line) {
       const result = [];
@@ -258,10 +257,8 @@
     function normalizeDateToISO(rawDate) {
       if (!rawDate) return "";
       const cleaned = rawDate.trim();
-      // Already YYYY-MM-DD
       if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) return cleaned;
 
-      // Handle other formats (e.g. 1/1/2027, Jan 1, 2027, 2027/01/01)
       const parsed = new Date(cleaned);
       if (!isNaN(parsed)) {
         const year = parsed.getFullYear();
@@ -287,7 +284,7 @@
         for (let i = 1; i < lines.length; i++) {
           if (!lines[i].trim()) continue;
           
-          // Parse CSV columns and only read the first 3: Day, Date, Reading (ignores cols 3+)
+          // Only pull from the first 3 columns: Day, Date, Reading
           const cols = parseCSVLine(lines[i]);
           
           const dayNum = parseInt(cols[0], 10) || i;
@@ -296,7 +293,7 @@
 
           if (!dateStr || !rawReading) continue;
 
-          // Splits multiple chapters/passages (e.g. "Genesis 1 & 2" or "Genesis 1, Matthew 1") into individual checkboxes
+          // Splits multiple passages into individual checkboxes
           const passageParts = rawReading.split(/&|,|;/).map(p => p.trim()).filter(Boolean);
           
           const items = passageParts.map((part, pIdx) => {
@@ -318,16 +315,16 @@
         return schedule;
       } catch (err) {
         console.error("Failed to fetch Google Sheets CSV:", err);
-        alert("Could not load the Google Sheet CSV. Make sure it is published to the web as a CSV.");
         return null;
       }
     }
 
     // --- App Initialization ---
     async function initApp() {
-      document.getElementById("csv-url-input").value = sheetCsvUrl;
+      const hasValidUrl = sheetCsvUrl && sheetCsvUrl !== "PASTE_YOUR_PUBLISHED_CSV_URL_HERE";
+      document.getElementById("csv-url-input").value = hasValidUrl ? sheetCsvUrl : "";
 
-      if (sheetCsvUrl) {
+      if (hasValidUrl) {
         const fetchedSchedule = await fetchScheduleFromCSV(sheetCsvUrl);
         if (fetchedSchedule && fetchedSchedule.length > 0) {
           scheduleData = fetchedSchedule;
@@ -355,7 +352,6 @@
     }
 
     function saveState() {
-      // Save completions map locally
       const completions = {};
       scheduleData.forEach(day => {
         day.items.forEach(item => {
@@ -631,8 +627,13 @@
       
       document.getElementById("save-settings-btn").addEventListener("click", async () => {
         const urlInput = document.getElementById("csv-url-input").value.trim();
-        localStorage.setItem("bible_2027_csv_url", urlInput);
-        sheetCsvUrl = urlInput;
+        if (urlInput) {
+          localStorage.setItem("bible_2027_csv_url", urlInput);
+          sheetCsvUrl = urlInput;
+        } else {
+          localStorage.removeItem("bible_2027_csv_url");
+          sheetCsvUrl = DEFAULT_CSV_URL;
+        }
         modal.classList.add("hidden");
         await initApp();
       });
